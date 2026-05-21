@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Приключение Кометы</title>
+    <style>
+        body { 
+            margin: 0; overflow: hidden; background: #050505; 
+            font-family: 'Segoe UI', Roboto, Arial, sans-serif; touch-action: none; user-select: none;
+        }
+        canvas { display: block; }
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: #fff; z-index: 100; background: rgba(0,0,0,0.85);
+        }
+        .hidden { display: none !important; }
+        h1 { font-size: 36px; text-shadow: 0 0 20px #00f2ff; margin-bottom: 10px; text-align: center; letter-spacing: 2px; }
+        .subtitle { font-size: 14px; color: #00f2ff; margin-bottom: 30px; opacity: 0.8; letter-spacing: 4px; }
+        .btn-group { display: flex; flex-direction: column; gap: 15px; }
+        .menu-btn {
+            display: flex; align-items: center; justify-content: center;
+            background: rgba(0, 242, 255, 0.1); border: 2px solid #00f2ff; color: #fff;
+            width: 260px; height: 55px; font-size: 18px; font-weight: bold; cursor: pointer;
+            border-radius: 50px; text-decoration: none; transition: 0.2s; box-sizing: border-box;
+        }
+        .menu-btn:active { transform: scale(0.95); background: #00f2ff; color: #000; }
+        #hud { 
+            position: absolute; top: 20px; width: 100%; display: flex; 
+            justify-content: space-between; padding: 0 20px; box-sizing: border-box;
+            font-size: 28px; color: #fff; z-index: 50; pointer-events: none;
+            font-weight: 900; text-shadow: 0 0 10px #00f2ff;
+        }
+        #pause-btn {
+            pointer-events: auto; background: rgba(0, 242, 255, 0.2);
+            border: 2px solid #00f2ff; color: #fff; border-radius: 10px; 
+            padding: 5px 15px; cursor: pointer;
+        }
+        #highscore-display { color: #00f2ff; margin-top: 20px; font-size: 16px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="hud" class="hidden">
+        <div id="score-text">0</div>
+        <button id="pause-btn" onclick="togglePause(event)">II</button>
+    </div>
+
+    <div id="ui-layer">
+        <h1 id="main-title">ПРИКЛЮЧЕНИЕ КОМЕТЫ</h1>
+        <div class="subtitle" id="sub-title">ИССЛЕДОВАТЕЛЬ КОСМОСА</div>
+        <div class="btn-group">
+            <button id="play-btn" class="menu-btn" onclick="startGame(event)">ПОЛЕТЕЛИ</button>
+            <button class="menu-btn" onclick="window.location.href='../index.html'">К СПИСКУ ИГР</button>
+        </div>
+        <div id="highscore-display">ЛУЧШИЙ ПОЛЕТ: <span id="val-highscore">0</span></div>
+    </div>
+
+    <canvas id="c"></canvas>
+
+<script>
+const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const uiLayer = document.getElementById('ui-layer');
+    const hud = document.getElementById('hud');
+    const valHighscore = document.getElementById('val-highscore');
+    const mainTitle = document.getElementById('main-title');
+    const subTitle = document.getElementById('sub-title');
+    const scoreText = document.getElementById('score-text');
+    
+    let score = 0, highscore = localStorage.getItem('jumpHighscore') || 0;
+    let gameActive = false, isPaused = false;
+    let frame = 0, gameSpeed = 5;
+    let nextObstacleX = 0; 
+    let obstacles = [], items = [], stars = [], trail = [];
+    
+    let audioCtx, musicInterval;
+    const melody = [220.00, 246.94, 293.66, 261.63]; 
+    let noteIndex = 0;
+
+    // --- ФИЗИКА (Твои оригинальные настройки) ---
+    const player = { 
+        x: 0, y: 0, radius: 17, 
+        vel: 0, 
+        grav: 0.45, 
+        jump: -7.0, 
+        color: '#00f2ff', 
+        shield: false 
+    };
+
+    function initAudio() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+
+    function playMusic() {
+        if (musicInterval) return;
+        musicInterval = setInterval(() => {
+            if (!gameActive || isPaused) return;
+            playSimpleNote(melody[noteIndex % melody.length], 0.003, 1.5, 'sine');
+            noteIndex++;
+        }, 1000); 
+    }
+
+    function playSimpleNote(freq, vol, dur, type = 'sine') {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        g.gain.setValueAtTime(vol, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + dur);
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + dur);
+    }
+
+    function playJumpSound() {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.frequency.setValueAtTime(180, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(60, audioCtx.currentTime + 0.1);
+        g.gain.setValueAtTime(0.05, audioCtx.currentTime);
+        g.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.001);
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.01);
+    }
+
+    function playCoinSound() {
+        playSimpleNote(1100, 0.01, 0.3, 'sine');
+        setTimeout(() => playSimpleNote(1400, 0.002, 0.4, 'sine'), 40);
+    }
+
+    function playShieldSound() {
+        playSimpleNote(350, 0.01, 0.5, 'sine');
+    }
+
+    function playHitSound() {
+        playSimpleNote(55, 0.1, 0.5, 'triangle'); 
+    }
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        player.x = canvas.width * 0.25;
+        stars = Array.from({length: 40}, () => ({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            size: Math.random() * 1.5,
+            speed: Math.random() * 0.3 + 0.1
+        }));
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function startGame(e) {
+        if(e) e.stopPropagation();
+        initAudio();
+        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        playMusic();
+        if (isPaused) {
+            isPaused = false;
+        } else {
+            score = 0; frame = 0; obstacles = []; items = []; trail = [];
+            gameSpeed = 5;
+            nextObstacleX = canvas.width + 500;
+            player.y = canvas.height / 2;
+            player.vel = 0; player.shield = false;
+            scoreText.innerText = "0";
+            gameActive = true;
+        }
+        uiLayer.classList.add('hidden');
+        hud.classList.remove('hidden');
+    }
+
+    function togglePause(e) {
+        if (e) e.stopPropagation();
+        isPaused = true;
+        uiLayer.classList.remove('hidden');
+        mainTitle.innerText = "ПАУЗА";
+        subTitle.innerText = "КОМЕТА ОСТАНОВИЛАСЬ";
+        document.getElementById('play-btn').innerText = "ПРОДОЛЖИТЬ";
+    }
+
+    function spawnObstacle() {
+        const gap = 210;
+        const topH = Math.random() * (canvas.height - gap - 160) + 80;
+        obstacles.push({ x: canvas.width, w: 65, top: topH, gap: gap, passed: false });
+        if (Math.random() < 0.7) {
+            const isShield = Math.random() > 0.9;
+            items.push({ x: canvas.width + 280, y: topH + gap/2, type: isShield ? 'shield' : 'star', color: isShield ? '#00ff44' : '#ffeb3b' });
+        }
+    }
+
+    function endGame() {
+        gameActive = false;
+        playHitSound();
+        if (score > highscore) {
+            highscore = score;
+            localStorage.setItem('jumpHighscore', highscore);
+        }
+        valHighscore.innerText = highscore;
+        uiLayer.classList.remove('hidden');
+        hud.classList.add('hidden');
+        mainTitle.innerText = "КОМЕТА ПОГАСЛА";
+        subTitle.innerText = "ДИСТАНЦИЯ: " + score;
+        document.getElementById('play-btn').innerText = "НОВЫЙ ПОЛЕТ";
+        player.y = -500;
+    }
+
+    function update() {
+        if (!gameActive || isPaused) return;
+        player.vel += player.grav;
+        player.y += player.vel;
+        gameSpeed += 0.0001;
+        if (player.y + player.radius > canvas.height || player.y < 0) endGame();
+
+        const currentColor = player.shield ? '#00ff44' : '#00f2ff';
+
+        trail.push({ x: player.x - 5, y: player.y, size: player.radius * 0.9, life: 1.0, color: currentColor });
+        
+        nextObstacleX -= gameSpeed;
+        if (nextObstacleX <= 0) { spawnObstacle(); nextObstacleX = 550; }
+        stars.forEach(s => { s.x -= gameSpeed * s.speed; if (s.x < 0) s.x = canvas.width; });
+
+        obstacles.forEach((o, i) => {
+            o.x -= gameSpeed;
+            if (player.x + player.radius - 5 > o.x && player.x - player.radius + 5 < o.x + o.w) {
+                if (player.y - player.radius + 5 < o.top || player.y + player.radius - 5 > o.top + o.gap) {
+                    if (player.shield) { 
+                        player.shield = false; 
+                        playHitSound();
+                        obstacles.splice(i, 1); 
+                    } else endGame();
+                }
+            }
+            if (!o.passed && o.x + o.w < player.x) { score++; o.passed = true; scoreText.innerText = score; }
+        });
+
+        items.forEach((it, i) => {
+            it.x -= gameSpeed;
+            if (Math.hypot(player.x - it.x, player.y - it.y) < player.radius + 18) {
+                if (it.type === 'star') { 
+                    score += 2; 
+                    playCoinSound(); // ЗВУК ЗВЕЗДЫ
+                } else { 
+                    player.shield = true; 
+                    playShieldSound(); // ЗВУК ЩИТА
+                }
+                items.splice(i, 1);
+                scoreText.innerText = score;
+            }
+        });
+        
+        trail.forEach((p, i) => {
+            p.x -= gameSpeed * 0.6;
+            p.life -= 0.035;
+        });
+        trail = trail.filter(p => p.life > 0);
+
+        obstacles = obstacles.filter(o => o.x > -100);
+        items = items.filter(it => it.x > -100);
+        frame++;
+    }
+
+    function draw() {
+        ctx.fillStyle = '#050505';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
+        stars.forEach(s => { ctx.beginPath(); ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2); ctx.fill(); });
+
+        trail.forEach(p => {
+            ctx.fillStyle = p.color;
+            ctx.globalAlpha = p.life * 0.3;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+            ctx.fill();
+        });
+        ctx.globalAlpha = 1.0;
+
+        obstacles.forEach(o => {
+            ctx.fillStyle = '#ff0055'; ctx.shadowBlur = 10; ctx.shadowColor = '#ff0055';
+            ctx.fillRect(o.x, 0, o.w, o.top); ctx.fillRect(o.x, o.top + o.gap, o.w, canvas.height);
+        });
+
+        items.forEach(it => {
+            ctx.fillStyle = it.color; ctx.shadowBlur = 12; ctx.shadowColor = it.color;
+            ctx.beginPath(); ctx.arc(it.x, it.y, 10, 0, Math.PI*2); ctx.fill();
+        });
+
+        if (gameActive) {
+            const activeColor = player.shield ? '#00ff44' : '#00f2ff';
+            ctx.shadowBlur = 15; ctx.shadowColor = activeColor; ctx.fillStyle = activeColor;
+            ctx.beginPath(); ctx.arc(player.x, player.y, player.radius, 0, Math.PI*2); ctx.fill();
+        }
+        ctx.shadowBlur = 0;
+    }
+
+    function loop() { update(); draw(); requestAnimationFrame(loop); }
+
+    const handleJump = (e) => {
+        if (!gameActive || isPaused) return;
+        if (e.target.closest('.btn-group') || e.target.id === 'pause-btn') return;
+        player.vel = player.jump;
+        playJumpSound();
+    };
+
+    window.addEventListener('mousedown', handleJump);
+    window.addEventListener('touchstart', (e) => {
+        if (uiLayer.classList.contains('hidden') && e.target.id !== 'pause-btn') {
+            e.preventDefault();
+            handleJump(e);
+        }
+    }, {passive: false});
+
+    loop();
+</script>
+</script>
+</body>
+  </html>
