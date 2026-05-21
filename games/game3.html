@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Крестики - Ноликин</title>
+    <style>
+        body { 
+            margin: 0; overflow: hidden; background: #050505; 
+            font-family: 'Segoe UI', Roboto, Arial, sans-serif; touch-action: none; user-select: none;
+            color: #fff; display: flex; align-items: center; justify-content: center; height: 100vh;
+        }
+        canvas { position: absolute; top: 0; left: 0; z-index: -1; }
+        
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            background: rgba(0,0,0,0.85); z-index: 100;
+        }
+
+        h1 { font-size: 38px; text-shadow: 0 0 20px #00f2ff; margin-bottom: 30px; text-align: center; }
+        
+        .btn-group { display: flex; flex-direction: column; gap: 15px; }
+
+        .menu-btn {
+            display: flex; align-items: center; justify-content: center;
+            background: rgba(0, 242, 255, 0.1); border: 2px solid #00f2ff; color: #fff;
+            width: 260px; height: 55px; font-size: 18px; font-weight: bold; cursor: pointer;
+            border-radius: 50px; transition: 0.2s; box-shadow: 0 0 10px rgba(0, 242, 255, 0.2);
+        }
+        .menu-btn:active { transform: scale(0.95); background: #00f2ff; color: #000; }
+
+        .exit-btn {
+            position: absolute; top: 20px; right: 20px;
+            padding: 8px 18px; background: rgba(0, 242, 255, 0.1);
+            border: 1px solid #00f2ff; color: #00f2ff; border-radius: 8px;
+            font-size: 12px; cursor: pointer; z-index: 150; font-weight: bold;
+        }
+
+        #game-container { display: none; flex-direction: column; align-items: center; z-index: 50; }
+        
+        .status { font-size: 24px; margin-bottom: 25px; font-weight: bold; color: #00f2ff; text-shadow: 0 0 10px #00f2ff; height: 35px; text-transform: uppercase; }
+
+        .board { 
+            display: grid; grid-template-columns: repeat(3, 100px); grid-template-rows: repeat(3, 100px); 
+            gap: 15px;
+        }
+
+        .cell {
+            width: 100px; height: 100px; background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(0, 242, 255, 0.2); border-radius: 15px; font-size: 50px;
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer; transition: 0.2s;
+        }
+        .cell.x { color: #ff0055; text-shadow: 0 0 15px #ff0055; border-color: #ff0055; }
+        .cell.o { color: #00f2ff; text-shadow: 0 0 15px #00f2ff; border-color: #00f2ff; }
+        
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <canvas id="bg-canvas"></canvas>
+
+    <div id="ui-layer">
+        <h1>Крестики - Нолики</h1>
+        <div class="btn-group">
+            <button class="menu-btn" onclick="initGame('pvp')">ИГРА С ДРУГОМ</button>
+            <button class="menu-btn" onclick="initGame('pve')">ИГРА С БОТОМ</button>
+            <button class="menu-btn" onclick="window.location.href='../index.html'">К СПИСКУ ИГР</button>
+        </div>
+    </div>
+
+    <div id="game-container">
+        <div class="exit-btn" onclick="toMenu()">МЕНЮ</div>
+        <div class="status" id="status">Ход X</div>
+        <div class="board" id="board">
+            <div class="cell" data-idx="0"></div>
+            <div class="cell" data-idx="1"></div>
+            <div class="cell" data-idx="2"></div>
+            <div class="cell" data-idx="3"></div>
+            <div class="cell" data-idx="4"></div>
+            <div class="cell" data-idx="5"></div>
+            <div class="cell" data-idx="6"></div>
+            <div class="cell" data-idx="7"></div>
+            <div class="cell" data-idx="8"></div>
+        </div>
+    </div>
+
+<script>
+    const canvas = document.getElementById('bg-canvas');
+    const ctx = canvas.getContext('2d');
+    let stars = [];
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        stars = Array.from({length: 40}, () => ({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            size: Math.random() * 1.5,
+            sp: Math.random() * 0.12 + 0.05
+        }));
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function animate() {
+        ctx.fillStyle = '#050505';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "rgba(0, 242, 255, 0.3)";
+        stars.forEach(s => {
+            s.y -= s.sp;
+            if (s.y < 0) s.y = canvas.height;
+            ctx.beginPath(); ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2); ctx.fill();
+        });
+        requestAnimationFrame(animate);
+    }
+    animate();
+
+    let audioCtx, musicOsc1, musicOsc2;
+
+    function initAudio() {
+        if (audioCtx) return;
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const createPad = (freq) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.007, audioCtx.currentTime); 
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.start(); return { osc, gain };
+        };
+        musicOsc1 = createPad(130.81); 
+        musicOsc2 = createPad(196.00); 
+    }
+
+    function playEffect(freq, vol, dur, type='sine') {
+        if(!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        g.gain.setValueAtTime(vol, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + dur);
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + dur);
+    }
+
+    let board = ["", "", "", "", "", "", "", "", ""];
+    let currentPlayer = "X";
+    let startingPlayer = "X"; // Кто начинает текущий раунд
+    let gameMode = 'pvp'; 
+    let active = true;
+
+    const statusTxt = document.getElementById('status');
+    const cells = document.querySelectorAll('.cell');
+    const uiLayer = document.getElementById('ui-layer');
+    const gameContainer = document.getElementById('game-container');
+
+    function initGame(mode) {
+        initAudio();
+        gameMode = mode;
+        startingPlayer = "X"; 
+        uiLayer.classList.add('hidden');
+        gameContainer.style.display = 'flex';
+        resetGame();
+    }
+
+    function toMenu() {
+        uiLayer.classList.remove('hidden');
+        gameContainer.style.display = 'none';
+        active = false;
+    }
+
+    function resetGame() {
+        board = ["", "", "", "", "", "", "", "", ""];
+        active = true;
+        
+        // Меняем того, кто начинает, для следующего раунда
+        currentPlayer = startingPlayer;
+        statusTxt.innerText = `Ход ${currentPlayer}`;
+        
+        cells.forEach(c => {
+            c.innerText = "";
+            c.className = "cell";
+        });
+
+        // Если сейчас ход бота (O) в начале игры
+        if (gameMode === 'pve' && currentPlayer === "O") {
+            setTimeout(botMove, 600);
+        }
+    }
+
+    cells.forEach(cell => {
+        cell.addEventListener('click', () => {
+            const idx = cell.getAttribute('data-idx');
+            if (board[idx] === "" && active && (gameMode === 'pvp' || currentPlayer === "X")) {
+                makeMove(idx);
+                if (gameMode === 'pve' && active) {
+                    setTimeout(botMove, 450);
+                }
+            }
+        });
+    });
+
+    function makeMove(idx) {
+        board[idx] = currentPlayer;
+        cells[idx].innerText = currentPlayer;
+        cells[idx].classList.add(currentPlayer.toLowerCase());
+        playEffect(currentPlayer === "X" ? 520 : 780, 0.04, 0.15);
+
+        if (checkWin()) {
+            statusTxt.innerText = `${currentPlayer} ПОБЕДИЛ!`;
+            finishRound();
+            return;
+        }
+
+        if (board.every(b => b !== "")) {
+            statusTxt.innerText = "НИЧЬЯ";
+            finishRound();
+            return;
+        }
+
+        currentPlayer = currentPlayer === "X" ? "O" : "X";
+        statusTxt.innerText = `Ход ${currentPlayer}`;
+    }
+
+    function finishRound() {
+        active = false;
+        playEffect(440, 0.06, 0.6, 'triangle');
+        // Переключаем стартового игрока для следующего раза
+        startingPlayer = startingPlayer === "X" ? "O" : "X";
+        setTimeout(resetGame, 2000);
+    }
+
+    function checkWin() {
+        const wins = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+        return wins.some(w => board[w[0]] && board[w[0]] === board[w[1]] && board[w[1]] === board[w[2]]);
+    }
+
+    function botMove() {
+        if (!active) return;
+        const wins = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+        const findBestIdx = (p) => {
+            for (let w of wins) {
+                let line = [board[w[0]], board[w[1]], board[w[2]]];
+                if (line.filter(c => c === p).length === 2 && line.filter(c => c === "").length === 1) 
+                    return w[line.indexOf("")];
+            }
+            return null;
+        };
+        // Логика бота: выиграть -> помешать -> центр -> случайно
+        let move = findBestIdx("O") ?? findBestIdx("X") ?? (board[4] === "" ? 4 : null);
+        if (move === null) {
+            let avail = board.map((v, i) => v === "" ? i : null).filter(v => v !== null);
+            move = avail[Math.floor(Math.random() * avail.length)];
+        }
+        if (move !== null) makeMove(move);
+    }
+</script>
+</body>
+  </html>
