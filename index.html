@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Мини игры</title>
+
+    <!-- КОД ДЛЯ ПРЕВРАЩЕНИЯ В ПРИЛОЖЕНИЕ -->
+    <link rel="manifest" href="manifest.json">
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js')
+                .then(() => console.log("Приложение готово"))
+                .catch((err) => console.log("Ошибка", err));
+        }
+    </script>
+    <!-- /КОНЕЦ ВСТАВКИ -->
+
+    <style>
+        body { background: #111; color: #fff; font-family: 'Segoe UI', sans-serif; padding: 20px; }
+        h1 { text-align: center; color: #00f2ff; text-shadow: 0 0 10px #00f2ff; }
+        .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; }
+        .game-card {
+            background: #222;
+            padding: 30px 10px;
+            text-align: center;
+            border-radius: 15px;
+            text-decoration: none;
+            color: white;
+            border: 2px solid #333;
+            transition: 0.3s;
+            font-weight: bold;
+        }
+        .game-card:active { transform: scale(0.95); border-color: #00f2ff; }
+        .game-card span { font-size: 40px; display: block; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+    <h1>🎮 МОИ ИГРЫ</h1>
+    <div class="grid">
+        <a href="games/game1.html" class="game-card">
+            <span>🗡️</span>Неоновый Ниндзя 
+        </a>
+        
+        <a href="games/game2.html" class="game-card">
+            <span>☄️</span>Приключения кометы
+        </a>
+        
+        <a href="games/game3.html" class="game-card">
+            <span>✖️</span>Крестики Нолики 
+        </a>
+        
+        <a href="games/game4.html" class="game-card">
+            <span>🚥</span>Квантовый поток
+        </a>
+    </div>
+</body>
+</html>
