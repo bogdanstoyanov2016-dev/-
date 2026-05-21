@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Quantum Flow: Records</title>
+    <style>
+        :root { --neon: #00f2ff; --bg: #050508; }
+        body { 
+            margin: 0; overflow: hidden; background: var(--bg); 
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; 
+            touch-action: none; user-select: none; -webkit-user-select: none;
+        }
+        canvas { display: block; position: absolute; top: 0; left: 0; z-index: 1; }
+        #ui {
+            position: absolute; inset: 0; display: flex; flex-direction: column; 
+            align-items: center; justify-content: center; background: rgba(5,5,10,0.95); z-index: 1000;
+        }
+        .hidden { display: none !important; }
+        #title-container { width: 100%; text-align: center; margin-bottom: 20px; }
+        h1 { font-size: 32px; letter-spacing: 3px; text-shadow: 0 0 15px var(--neon); color: #fff; margin: 0; }
+        #best-score-ui { color: var(--neon); font-size: 18px; margin-bottom: 30px; font-weight: bold; }
+        
+        .btn-group { display: flex; flex-direction: column; gap: 15px; align-items: center; }
+        .btn {
+            width: 260px; height: 55px; background: rgba(0, 242, 255, 0.03);
+            border: 2px solid var(--neon); color: #fff; font-size: 18px; font-weight: bold;
+            border-radius: 50px; cursor: pointer; transition: 0.2s;
+            display: flex; align-items: center; justify-content: center; text-decoration: none;
+        }
+        .btn:active { transform: scale(0.95); background: var(--neon); color: #000; }
+        
+        #hud {
+            position: absolute; top: 0; left: 0; width: 100%; height: 110px;
+            display: flex; flex-direction: column; padding: 15px 20px; box-sizing: border-box; z-index: 500; pointer-events: none;
+        }
+        .hud-top { display: flex; justify-content: space-between; align-items: flex-start; width: 100%; }
+        .score-box { display: flex; flex-direction: column; }
+        #score { color: #fff; font-size: 32px; font-weight: 800; text-shadow: 0 0 10px var(--neon); line-height: 1; }
+        #best-hud { color: var(--neon); font-size: 14px; font-weight: bold; margin-top: 5px; }
+        
+        #energy-container {
+            width: 100%; height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; margin-top: 15px; overflow: hidden;
+        }
+        #energy-bar { width: 100%; height: 100%; background: var(--neon); box-shadow: 0 0 10px var(--neon); }
+    </style>
+</head>
+<body>
+    <div id="hud" class="hidden">
+        <div class="hud-top">
+            <div class="score-box">
+                <div id="score">0</div>
+                <div id="best-hud">РЕКОРД: 0</div>
+            </div>
+            <button id="p-btn" style="pointer-events:auto; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.2); color:#fff; padding:8px 15px; border-radius:8px; font-weight: bold;" onclick="pause()">II</button>
+        </div>
+        <div id="energy-container"><div id="energy-bar"></div></div>
+    </div>
+
+    <div id="ui">
+        <div id="title-container"><h1 id="ut">КВАНТОВЫЙ ПОТОК</h1></div>
+        <div id="best-score-ui">РЕКОРД: 0</div>
+        <div class="btn-group">
+            <button id="ub" class="btn" onclick="init()">ИГРАТЬ</button>
+            <button class="btn" onclick="window.location.href='../index.html'">К СПИСКУ ИГР</button>
+        </div>
+    </div>
+    <canvas id="c"></canvas>
+
+<script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const ROWS = 9, COLS = 9;
+    const COLORS = ['#00e5ff', '#ff1744', '#ffea00', '#00e676', '#d500f9'];
+    
+    let grid = [], score = 0, bestScore = 0, energy = 100;
+    let tileSize, offX, offY, dpr, busy = false, active = false, lastTime = 0;
+    let audioCtx = null;
+
+    if(localStorage.getItem('qflow_best')) {
+        bestScore = parseInt(localStorage.getItem('qflow_best'));
+        updateBestDisplay();
+    }
+
+    function updateBestDisplay() {
+        document.getElementById('best-score-ui').innerText = "РЕКОРД: " + bestScore;
+        document.getElementById('best-hud').innerText = "РЕКОРД: " + bestScore;
+    }
+
+    function playSound(type) {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        const now = audioCtx.currentTime;
+        if (type === 'tap') {
+            osc.frequency.setValueAtTime(800, now);
+            gain.gain.setValueAtTime(0.1, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+            osc.start(); osc.stop(now + 0.1);
+        } else if (type === 'match') {
+            osc.frequency.setValueAtTime(400, now);
+            osc.frequency.exponentialRampToValueAtTime(800, now + 0.1);
+            gain.gain.setValueAtTime(0.05, now);
+            osc.start(); osc.stop(now + 0.1);
+        } else if (type === 'bomb') {
+            osc.type = 'square'; osc.frequency.setValueAtTime(120, now);
+            osc.frequency.linearRampToValueAtTime(40, now + 0.3);
+            gain.gain.setValueAtTime(0.15, now);
+            osc.start(); osc.stop(now + 0.3);
+        }
+    }
+
+    function resize() {
+        dpr = window.devicePixelRatio || 1;
+        canvas.style.width = window.innerWidth + 'px'; canvas.style.height = window.innerHeight + 'px';
+        canvas.width = window.innerWidth * dpr; canvas.height = window.innerHeight * dpr;
+        ctx.scale(dpr, dpr);
+        tileSize = Math.min((window.innerWidth - 40) / COLS, (window.innerHeight - 220) / ROWS);
+        offX = (window.innerWidth - COLS * tileSize) / 2;
+        offY = (window.innerHeight - ROWS * tileSize) / 2 + 60;
+    }
+
+    // Новая функция для запуска игрового цикла без сброса данных
+    function resume() {
+        active = true;
+        busy = false;
+        lastTime = performance.now(); 
+        document.getElementById('ui').classList.add('hidden');
+        document.getElementById('hud').classList.remove('hidden');
+        requestAnimationFrame(gameLoop);
+    }
+
+    function init() {
+        score = 0; energy = 100;
+        grid = Array.from({length: ROWS * COLS}, () => ({
+            color: COLORS[Math.floor(Math.random() * COLORS.length)], s: 1, isBomb: false 
+        }));
+        document.getElementById('score').innerText = '0';
+        document.getElementById('ub').onclick = init; // Сброс обработчика кнопки на стандартный
+        updateBestDisplay();
+        resume();
+    }
+
+    function getBombExplosion(r, c) {
+        let queue = [{r, c}], exploded = new Set();
+        playSound('bomb');
+        while(queue.length > 0) {
+            let curr = queue.shift();
+            for(let i=-1; i<=1; i++) for(let j=-1; j<=1; j++) {
+                let nr = curr.r+i, nc = curr.c+j;
+                if(nr>=0 && nr<ROWS && nc>=0 && nc<COLS) {
+                    let idx = nr*COLS+nc;
+                    if(!exploded.has(idx)) {
+                        exploded.add(idx);
+                        if(grid[idx].isBomb && (nr !== curr.r || nc !== curr.c)) queue.push({r:nr, c:nc});
+                    }
+                }
+            }
+        }
+        return Array.from(exploded);
+    }
+
+    function findGroup(r, c, color) {
+        let visited = new Set(), queue = [{r, c}], group = [];
+        while(queue.length) {
+            let {r, c} = queue.shift();
+            let idx = r * COLS + c;
+            if (visited.has(idx) || r < 0 || r >= ROWS || c < 0 || c >= COLS) continue;
+            if (grid[idx].color === color && grid[idx].s === 1 && !grid[idx].isBomb) {
+                visited.add(idx); group.push(idx);
+                queue.push({r:r-1, c}, {r:r+1, c}, {r, c:c-1}, {r, c:c+1});
+            }
+        }
+        return group;
+    }
+
+    async function handleInput(clientX, clientY) {
+        if(!active || busy) return;
+        let c = Math.floor((clientX - offX) / tileSize), r = Math.floor((clientY - offY) / tileSize);
+        if(r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+        let idx = r * COLS + c;
+
+        if (grid[idx].isBomb) {
+            let area = getBombExplosion(r, c);
+            energy = Math.min(100, energy + area.length * 1.5);
+            await collapse(area);
+        } else {
+            let group = findGroup(r, c, grid[idx].color);
+            if (group.length >= 3) {
+                playSound('tap');
+                energy = Math.min(100, energy + group.length * 1.2);
+                score += (group.length - 2);
+                document.getElementById('score').innerText = score;
+                if(score > bestScore) {
+                    bestScore = score;
+                    localStorage.setItem('qflow_best', bestScore);
+                    updateBestDisplay();
+                }
+                await collapse(group, group.length >= 5 ? idx : null);
+            }
+        }
+    }
+
+    async function collapse(group, bombIdx) {
+        busy = true;
+        group.forEach(i => grid[i].s = 0);
+        await new Promise(res => setTimeout(res, 100));
+        if (bombIdx !== null) grid[bombIdx] = { color: '#fff', s: 1, isBomb: true };
+        for(let j=0; j<COLS; j++) {
+            let stack = [];
+            for(let i=ROWS-1; i>=0; i--) if(grid[i*COLS+j].s > 0) stack.push(grid[i*COLS+j]);
+            while(stack.length < ROWS) stack.push({color: COLORS[Math.floor(Math.random()*COLORS.length)], s:1, isBomb:false});
+            for(let i=ROWS-1; i>=0; i--) grid[i*COLS+j] = stack[ROWS-1-i];
+        }
+        playSound('match');
+        busy = false;
+    }
+
+    function gameLoop(time) {
+        if (!active) return;
+        let dt = (time - lastTime) / 1000;
+        lastTime = time;
+        if (!busy) {
+            energy -= dt * 5.5; 
+            document.getElementById('energy-bar').style.width = Math.max(0, energy) + '%';
+            if (energy <= 0) {
+                active = false;
+                document.getElementById('ut').innerText = "ПРОИГРЫШ";
+                document.getElementById('ub').innerText = "ЕЩЕ РАЗ";
+                document.getElementById('ub').onclick = init; // При проигрыше кнопка делает init
+                document.getElementById('ui').classList.remove('hidden');
+            }
+        }
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    function draw() {
+        ctx.fillStyle = '#050508'; ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+        grid.forEach((t, i) => {
+            if (t.s <= 0) return;
+            let r = Math.floor(i/COLS), c = i%COLS;
+            let x = offX + c*tileSize + 2, y = offY + r*tileSize + 2, sz = tileSize - 4;
+            
+            ctx.save();
+            if (t.isBomb) {
+                ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.moveTo(x + sz/2, y + sz*0.1);
+                ctx.lineTo(x + sz*0.9, y + sz/2);
+                ctx.lineTo(x + sz/2, y + sz*0.9);
+                ctx.lineTo(x + sz*0.1, y + sz/2);
+                ctx.closePath(); ctx.stroke();
+                ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fill();
+            } else {
+                ctx.beginPath();
+                ctx.roundRect(x, y, sz, sz, 8);
+                let g = ctx.createRadialGradient(x+sz/2, y+sz/2, sz*0.1, x+sz/2, y+sz/2, sz);
+                g.addColorStop(0, t.color);
+                g.addColorStop(1, 'rgba(0,0,0,0.6)');
+                ctx.fillStyle = g; ctx.fill();
+                ctx.strokeStyle = t.color; ctx.lineWidth = 1; ctx.stroke();
+                ctx.fillStyle = 'rgba(255,255,255,0.1)';
+                ctx.fillRect(x + 5, y + 5, sz - 10, sz*0.2);
+            }
+            ctx.restore();
+        });
+    }
+
+    function pause() {
+        if (!active) return; // Если уже на паузе, ничего не делать (или можно сделать toggle)
+        active = false;
+        document.getElementById('ut').innerText = "ПАУЗА";
+        document.getElementById('ub').innerText = "ПРОДОЛЖИТЬ";
+        document.getElementById('ub').onclick = resume; // При паузе кнопка делает resume
+        document.getElementById('ui').classList.remove('hidden');
+    }
+
+    canvas.addEventListener('mousedown', e => handleInput(e.clientX, e.clientY));
+    canvas.addEventListener('touchstart', e => { e.preventDefault(); handleInput(e.touches[0].clientX, e.touches[0].clientY); }, {passive: false});
+    window.addEventListener('resize', resize);
+    resize();
+</script>
+</body>
+              </html>
