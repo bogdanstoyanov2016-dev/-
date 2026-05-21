@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Неоновый Ниндзя</title>
+    <style>
+        body { 
+            margin: 0; overflow: hidden; background: #000; 
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; touch-action: none; user-select: none;
+        }
+        canvas { display: block; }
+        
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: #fff; z-index: 100; background: rgba(0,0,0,0.7);
+        }
+        .hidden { display: none !important; }
+
+        h1 { font-size: 50px; text-shadow: 0 0 20px #0ff; margin-bottom: 30px; letter-spacing: 5px; text-align: center; }
+        .menu-btn {
+            background: rgba(0, 255, 255, 0.1); border: 2px solid #0ff; color: #fff;
+            padding: 15px 40px; font-size: 20px; font-weight: bold; cursor: pointer;
+            margin: 10px; border-radius: 50px; min-width: 200px;
+            box-shadow: 0 0 10px rgba(0, 255, 255, 0.3); transition: 0.3s;
+            text-align: center;
+        }
+        .menu-btn:active { transform: scale(0.95); background: #0ff; color: #000; }
+
+        #game-info { 
+    position: absolute; top: 20px; width: 100%; 
+    display: flex; justify-content: center; align-items: flex-start;
+    font-size: 24px; color: #fff; z-index: 50; pointer-events: none;
+    text-shadow: 0 0 10px #000; font-weight: bold;
+}
+
+#pause-btn {
+    position: absolute; right: 20px; top: 0;
+    pointer-events: auto; background: rgba(0, 255, 255, 0.2); 
+    border: 2px solid #0ff; color: #fff; cursor: pointer; 
+    border-radius: 10px; padding: 10px 15px; font-weight: bold;
+}
+        
+        #freeze-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            box-shadow: inset 0 0 100px rgba(0, 251, 255, 0);
+            pointer-events: none; z-index: 40; transition: box-shadow 0.5s;
+        }
+
+        #status-bars { position: absolute; bottom: 0; left: 0; width: 100%; height: 6px; z-index: 60; }
+        .bar { height: 100%; width: 0%; transition: width 0.1s linear; position: absolute; }
+        #freeze-bar { background: #00fbff; box-shadow: 0 0 15px #00fbff; }
+        #speed-bar { background: #ffeb3b; box-shadow: 0 0 15px #ffeb3b; }
+    </style>
+</head>
+<body>
+
+    <div id="freeze-overlay"></div>
+
+    <div id="ui-layer">
+        <h1 id="main-title">Неоновый Ниндзя</h1>
+        <button id="play-btn" class="menu-btn" onclick="startGame()">ИГРАТЬ</button>
+        <button class="menu-btn" onclick="window.location.href='../index.html'">К СПИСКУ ИГР</button>
+        <div id="highscore-display" style="color:#0ff; margin-top:15px;">РЕКОРД: <span id="val-highscore">0</span></div>
+    </div>
+
+    <div id="game-info" class="hidden">
+    <div style="pointer-events: none;">
+        <span id="score-display">СЧЕТ: 0</span> &nbsp;&nbsp; 
+        <span id="lives-display">❤: 3</span>
+    </div>
+    <!-- Кнопка теперь доступна для клика -->
+    <button id="pause-btn" style="pointer-events: auto; margin-top: 10px; background: rgba(0, 255, 255, 0.2); border: 2px solid #0ff; color: #fff; cursor: pointer; border-radius: 10px; padding: 5px 20px; font-weight: bold;" onclick="togglePause()">||</button>
+</div>
+
+    <div id="status-bars">
+        <div id="freeze-bar" class="bar"></div>
+        <div id="speed-bar" class="bar"></div>
+    </div>
+
+    <canvas id="c"></canvas>
+
+<script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const uiLayer = document.getElementById('ui-layer');
+    const gameInfo = document.getElementById('game-info');
+    const valHighscore = document.getElementById('val-highscore');
+    const mainTitle = document.getElementById('main-title');
+    const freezeOverlay = document.getElementById('freeze-overlay');
+    
+    let maxTargets = 5; // Максимальное число шаров на экране одновременно
+    let score = 0, lives = 3, highscore = localStorage.getItem('neonScore') || 0;
+    let gameActive = false, timeScale = 1, baseSpawnRate = 0.02, currentSpawnRate = 0.02;
+    let targets = [], particles = [], trail = [], shakeIntensity = 0;
+    let freezeEndTime = 0, speedEndTime = 0;
+    let freezeTimeLeft = 0;
+    let speedTimeLeft = 0;
+    let audioCtx;
+
+    valHighscore.innerText = highscore;
+
+    function playSound(type) {
+        if (!audioCtx) return;
+        const master = audioCtx.createGain();
+        master.gain.value = 0.15;
+        master.connect(audioCtx.destination);
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.connect(g); g.connect(master);
+        const now = audioCtx.currentTime;
+
+        if(type === 'slice') {
+            osc.type = 'sine'; osc.frequency.setValueAtTime(500, now);
+            osc.frequency.exponentialRampToValueAtTime(1000, now + 0.1);
+            g.gain.setValueAtTime(0.5, now); g.gain.linearRampToValueAtTime(0, now + 0.1);
+            osc.start(); osc.stop(now + 0.1);
+        } else if(type === 'bomb') {
+            osc.type = 'sawtooth'; osc.frequency.setValueAtTime(100, now);
+            osc.frequency.linearRampToValueAtTime(20, now + 0.4);
+            g.gain.setValueAtTime(1, now); g.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
+            osc.start(); osc.stop(now + 0.4);
+        } else if(type === 'bonus') {
+            osc.type = 'sine'; osc.frequency.setValueAtTime(880, now);
+            osc.frequency.exponentialRampToValueAtTime(1760, now + 0.2);
+            g.gain.setValueAtTime(0.6, now); g.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+            osc.start(); osc.stop(now + 0.2);
+        } else if(type === 'fail') {
+            osc.type = 'sine'; osc.frequency.setValueAtTime(300, now);
+            g.gain.setValueAtTime(0.3, now); g.gain.linearRampToValueAtTime(0, now + 0.15);
+            osc.start(); osc.stop(now + 0.15);
+        }
+    }
+
+    function startGame() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        score = 0; lives = 3; targets = []; trail = [];
+        freezeEndTime = 0; speedEndTime = 0;
+        gameActive = true;
+        uiLayer.classList.add('hidden');
+        gameInfo.classList.remove('hidden');
+        updateUI();
+    }
+
+    function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+    window.addEventListener('resize', resize);
+    resize();
+
+    class Target {
+        constructor(type = 'normal') {
+            this.type = type; 
+            this.radius = 28;
+            this.x = Math.random() * (canvas.width - 60) + 30;
+            this.y = canvas.height + 30;
+            this.vx = (Math.random() - 0.5) * 6;
+            this.vy = -(Math.sqrt(canvas.height) * 0.45 + Math.random() * 4);
+            this.pulse = 0;
+            
+            const colors = { 
+                bomb:'#ff1111', 
+                heal:'#00ff44', 
+                freeze:'#00fbff', 
+                speed:'#ffeb3b', 
+                normal:`hsl(${Math.random()*360},100%,60%)` 
+            };
+            this.color = colors[this.type];
+        }
+
+        update() {
+            this.x += this.vx * timeScale; 
+            this.y += this.vy * timeScale;
+            this.vy += 0.16 * timeScale;
+            this.pulse += 0.15 * timeScale;
+            
+            if (this.x < 25 || this.x > canvas.width - 25) this.vx *= -1;
+
+            // Хвост частиц для особых шаров
+            if (this.type !== 'normal' && Math.random() > 0.6) {
+                particles.push({
+                    x: this.x, y: this.y, 
+                    vx: (Math.random() - 0.5) * 3, 
+                    vy: (Math.random() - 0.5) * 3, 
+                    a: 0.7, c: this.color
+                });
+            }
+        }
+
+        draw() {
+            ctx.save();
+            ctx.shadowBlur = (this.type === 'normal') ? 15 : 25; 
+            ctx.shadowColor = this.color;
+            
+            // Эффект пульсации для уникальных шаров
+            let dR = this.radius;
+            if (this.type !== 'normal') dR += Math.sin(this.pulse) * 4;
+
+            // Внешний контур
+            ctx.strokeStyle = this.color; 
+            ctx.lineWidth = (this.type === 'normal') ? 4 : 6;
+            ctx.beginPath(); 
+            ctx.arc(this.x, this.y, dR, 0, Math.PI*2); 
+            ctx.stroke();
+
+            // Внутреннее свечение и иконки для бонусов
+            if (this.type !== 'normal') {
+                ctx.globalAlpha = 0.25;
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+
+                ctx.fillStyle = '#fff';
+                ctx.font = "bold 22px Arial";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                let icon = "";
+                if (this.type === 'bomb') icon = "✖";
+                if (this.type === 'freeze') icon = "❄";
+                if (this.type === 'speed') icon = "⚡";
+                if (this.type === 'heal') icon = "❤";
+                ctx.fillText(icon, this.x, this.y);
+            }
+            ctx.restore();
+        }
+    }
+
+    function checkSlice(x, y) {
+        if(!gameActive) return;
+        for (let i = targets.length - 1; i >= 0; i--) {
+            let t = targets[i];
+            if (Math.hypot(t.x - x, t.y - y) < t.radius + 45) {
+                // Взрыв частиц при разрезании
+                for(let j=0; j<12; j++) {
+                    particles.push({
+                        x:t.x, y:t.y, 
+                        vx:(Math.random()-0.5)*12, 
+                        vy:(Math.random()-0.5)*12, 
+                        a:1, c:t.color
+                    });
+                }
+
+                if (t.type === 'bomb') { 
+                    lives--; shakeIntensity = 25; playSound('bomb'); 
+                } else if (t.type === 'freeze') {
+                    let rest = Math.max(0, freezeEndTime - Date.now());
+                    freezeEndTime = Date.now() + rest + 5000; playSound('bonus');
+                } else if (t.type === 'speed') {
+                    speedEndTime = Date.now() + 8000; playSound('bonus');
+                } else if (t.type === 'heal') {
+                    lives = Math.min(lives + 1, 5); playSound('bonus');
+                } else { 
+                    score++; playSound('slice'); 
+                }
+                
+                targets.splice(i, 1); 
+                updateUI();
+                if (lives <= 0) endGame();
+            }
+        }
+    }
+
+    function updateUI() {
+        document.getElementById('score-display').innerText = "СЧЕТ: " + score;
+        document.getElementById('lives-display').innerText = "❤: " + lives;
+    }
+
+    function endGame() {
+        gameActive = false; 
+        if (score > highscore) { highscore = score; localStorage.setItem('neonScore', highscore); }
+        valHighscore.innerText = highscore;
+        uiLayer.classList.remove('hidden');
+        mainTitle.innerText = "ИГРА ОКОНЧЕНА";
+    }
+
+    const onMove = (e) => {
+        const x = (e.touches ? e.touches[0].clientX : e.clientX);
+        const y = (e.touches ? e.touches[0].clientY : e.clientY);
+        checkSlice(x, y);
+        trail.push({x, y, l: 10});
+    };
+    canvas.addEventListener('mousemove', onMove);
+    canvas.addEventListener('touchmove', (e) => { onMove(e); e.preventDefault(); }, {passive: false});
+
+function animate() {
+    ctx.save();
+    
+    // Эффект тряски экрана
+    if (shakeIntensity > 0) { 
+        ctx.translate(Math.random()*shakeIntensity-shakeIntensity/2, Math.random()*shakeIntensity-shakeIntensity/2); 
+        if (!isPaused) shakeIntensity *= 0.9; 
+    }
+    
+    // Очистка экрана (полупрозрачный слой для эффекта шлейфа)
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)'; 
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    const now = Date.now();
+
+    // --- ЛОГИКА (ОСТАНАВЛИВАЕТСЯ НА ПАУЗЕ) ---
+    if (!isPaused) {
+        // Таймер заморозки
+        if (now < freezeEndTime) {
+            timeScale = 0.35;
+            document.getElementById('freeze-bar').style.width = Math.min(100, ((freezeEndTime - now) / 15000) * 100) + "%";
+            freezeOverlay.style.boxShadow = "inset 0 0 100px rgba(0, 251, 255, 0.4)";
+        } else {
+            timeScale = 1; 
+            document.getElementById('freeze-bar').style.width = "0%";
+            freezeOverlay.style.boxShadow = "inset 0 0 100px rgba(0, 251, 255, 0)";
+        }
+
+        // Таймер ускорения
+        if (now < speedEndTime) {
+            currentSpawnRate = baseSpawnRate * 2.5;
+            document.getElementById('speed-bar').style.width = ((speedEndTime - now) / 8000) * 100 + "%";
+        } else {
+            currentSpawnRate = baseSpawnRate; 
+            document.getElementById('speed-bar').style.width = "0%";
+        }
+
+        // Движение целей
+        for(let i = targets.length - 1; i >= 0; i--) {
+            targets[i].update();
+            if (targets[i].y > canvas.height + 60) { 
+                if (targets[i].type === 'normal' && gameActive) { 
+                    lives--; playSound('fail'); updateUI(); 
+                    if(lives <= 0) endGame(); 
+                } 
+                targets.splice(i, 1); 
+            }
+        }
+
+        // Движение частиц
+        for(let i = particles.length - 1; i >= 0; i--) {
+            let p = particles[i];
+            p.x += p.vx; p.y += p.vy; p.a -= 0.03; 
+            if (p.a <= 0) particles.splice(i, 1);
+        }
+
+        // Спавн новых объектов (теперь с лимитом количества)
+if (gameActive && targets.length < maxTargets && Math.random() < currentSpawnRate) {
+    let r = Math.random(), type = 'normal';
+    let bombChance = 0.12 + Math.min(0.15, score / 800); 
+    let healChance = (lives < 3) ? (lives === 1 ? 0.15 : 0.05) : 0;
+
+    if (r < bombChance) type = 'bomb';
+    else if (r < bombChance + 0.04) type = 'freeze';
+    else if (r < bombChance + 0.08) type = 'speed';
+    else if (r < bombChance + 0.08 + healChance) type = 'heal';
+    
+    targets.push(new Target(type));
+
+    // Постепенное микро-усложнение: увеличиваем лимит шаров каждые 50 очков
+    maxTargets = 5 + Math.floor(score / 50); 
+}
+    }
+
+    // --- ОТРИСОВКА (РАБОТАЕТ ВСЕГДА) ---
+    // Рисуем цели
+    for(let t of targets) t.draw();
+    
+    // Рисуем частицы
+    for(let p of particles) {
+        ctx.globalAlpha = p.a; ctx.fillStyle = p.c; 
+        ctx.fillRect(p.x, p.y, 4, 4);
+    }
+    ctx.globalAlpha = 1.0;
+
+    // Шлейф меча
+    if(trail.length > 1) {
+        ctx.beginPath(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+        ctx.shadowBlur = 10; ctx.shadowColor = '#fff';
+        for (let i = 0; i < trail.length; i++) {
+            let p = trail[i]; i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y);
+            if (!isPaused) p.l--; // Уменьшаем время жизни шлейфа, только если нет паузы
+            if (p.l <= 0) trail.splice(i, 1);
+        }
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+
+    ctx.restore();
+    requestAnimationFrame(animate);
+}
+
+    // --- ЛОГИКА ПАУЗЫ И МЕНЮ ---
+    let isPaused = false;
+
+    function togglePause() {
+    if (!gameActive) return;
+
+    if (!isPaused) {
+        // ВКЛЮЧАЕМ ПАУЗУ
+        isPaused = true;
+        
+        // Запоминаем, сколько времени осталось до конца эффектов
+        const now = Date.now();
+        freezeTimeLeft = Math.max(0, freezeEndTime - now);
+        speedTimeLeft = Math.max(0, speedEndTime - now);
+        
+        uiLayer.classList.remove('hidden');
+        mainTitle.innerText = "ПАУЗА";
+        document.getElementById('play-btn').innerText = "ПРОДОЛЖИТЬ";
+    } else {
+        // ВЫКЛЮЧАЕМ ПАУЗУ (через кнопку Пауза)
+        startGame();
+    }
+}
+
+    // Обновляем функцию StartGame, чтобы она понимала: новая это игра или продолжение
+    function startGame() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+
+        if (isPaused) {
+    // Если возвращаемся с паузы
+    const now = Date.now();
+    // Назначаем новое время окончания, прибавляя остаток к текущему моменту
+    freezeEndTime = now + freezeTimeLeft;
+    speedEndTime = now + speedTimeLeft;
+    
+    isPaused = false;
+} else {
+    // Если это новая игра
+    score = 0; 
+    lives = 3; 
+    targets = []; 
+    trail = [];
+    maxTargets = 5; // Сбрасываем лимит шаров для новой игры
+    freezeEndTime = 0; 
+    speedEndTime = 0;
+    gameActive = true;
+}
+        
+        uiLayer.classList.add('hidden');
+        gameInfo.classList.remove('hidden');
+        document.getElementById('play-btn').innerText = "ИГРАТЬ"; // Сбрасываем текст кнопки
+        updateUI();
+    }
+
+    // Чтобы во время паузы нельзя было резать шары
+    const originalCheckSlice = checkSlice;
+    checkSlice = function(x, y) {
+        if (isPaused) return; 
+        originalCheckSlice(x, y);
+    }
+
+    animate();
+</script>
+</body>
+</html>
